@@ -8,20 +8,26 @@ from PIL import Image, ImageChops, ImageOps
 
 def load(path):
     with Image.open(path) as image:
-        return ImageOps.exif_transpose(image).convert('RGB')
+        return ImageOps.exif_transpose(image).convert('RGBA')
+
+
+def channel_metrics(hist):
+    n = sum(hist)
+    mae = sum((i % 256) * count for i, count in enumerate(hist)) / n
+    mse = sum((i % 256) ** 2 * count for i, count in enumerate(hist)) / n
+    return {'mae_0_255': mae, 'rmse_0_255': math.sqrt(mse),
+            'psnr_db': None if mse == 0 else 10 * math.log10(255 ** 2 / mse)}
 
 
 def compare(a, b):
     if a.size != b.size:
         raise ValueError('Images must have matching decoded dimensions; do not silently resize.')
-    hist = ImageChops.difference(a, b).histogram()
-    n = a.width * a.height * 3
-    mae = sum((i % 256) * count for i, count in enumerate(hist)) / n
-    mse = sum((i % 256) ** 2 * count for i, count in enumerate(hist)) / n
-    return {'size': list(a.size), 'mae_0_255': mae, 'rmse_0_255': math.sqrt(mse),
-            'psnr_db': None if mse == 0 else 10 * math.log10(255 ** 2 / mse),
-            'identical_rgb': mse == 0}
-
+    hist = ImageChops.difference(a.convert('RGBA'), b.convert('RGBA')).histogram()
+    rgb = channel_metrics(hist[:768])
+    alpha = channel_metrics(hist[768:])
+    return {'size': list(a.size), **rgb, 'identical_rgb': rgb['rmse_0_255'] == 0,
+            'alpha_mae_0_255': alpha['mae_0_255'],
+            'identical_rgba': rgb['rmse_0_255'] == 0 and alpha['rmse_0_255'] == 0}
 
 def evaluate(original, candidate, original_edit=None, candidate_edit=None):
     if (original_edit is None) != (candidate_edit is None):
